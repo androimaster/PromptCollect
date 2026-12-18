@@ -30,7 +30,7 @@ http://127.0.0.1:5173/ 에서 확인합니다. 기존 3개 디자인 프로토�
 
 제공된 프로젝트에 테이블, RPC, 트리거, RLS, 버킷 접근 정책을 적용했습니다. `supabase/schema.sql`은 새 프로젝트 재현용 SQL이며, 이미 적용된 프로젝트에 다시 실행하지 않습니다. 브라우저에 전달하는 키는 공개용 publishable key뿐입니다.
 
-확인 시 Google Provider가 비활성화되어 있습니다. 실제 사용 전 아래 설정이 필요합니다.
+Google Provider를 활성화했고, Google Cloud 콜백 URI와 Supabase 사이트 복귀 주소를 확인했습니다. 브라우저에서 Google 로그인 후 로그아웃 버튼으로 바뀌는 것까지 검증했습니다. 재현 시 아래 설정을 사용합니다.
 
 1. Google Cloud에서 웹 애플리케이션 OAuth Client ID/Secret을 생성합니다.
 2. Google의 승인된 리디렉션 URI에 `https://pakdeqbcxtmrmwltnbnw.supabase.co/auth/v1/callback`을 추가합니다.
@@ -42,7 +42,7 @@ http://127.0.0.1:5173/ 에서 확인합니다. 기존 3개 디자인 프로토�
 
 ## 배포
 
-`.github/workflows/pages.yml`은 `main` push 시 공개 정적 파일만 패키징해 Pages에 배포합니다. GitHub 저장소 Settings → Pages → Source에서 GitHub Actions를 선택합니다. 현재 작업에서는 원격 push나 실제 Pages 배포를 실행하지 않았습니다.
+`.github/workflows/pages.yml`은 `main` push 시 공개 정적 파일만 패키징해 Pages에 배포합니다. GitHub 저장소 Settings → Pages → Source에서 GitHub Actions를 선택합니다. 운영 주소: https://androimaster.github.io/PromptCollect/ · main 변경 시 GitHub Actions로 자동 배포합니다.
 
 ## 검증
 
@@ -57,8 +57,12 @@ node --check app.js
 
 ## 링크 입력란 추가 (2026-12-18)
 
-등록/수정 폼에 선택 항목인 링크를 프롬프트 위에 추가했습니다. HTTP/HTTPS URL을 허용하며 수정 시 기존 값을 복원합니다. 3개 시안에도 반영했습니다. 기존 프로젝트용 변경 SQL은 `supabase/add_prompt_link.sql`입니다. 현재 프로젝트 상태가 INACTIVE여서 이 변경 SQL은 원격 DB에 아직 적용하지 못했습니다. 프로젝트 재개 후 해당 파일을 먼저 실행해야 루트 앱의 링크 포함 조회·저장이 동작합니다. `schema.sql`은 링크를 포함한 새 프로젝트 전체 스키마입니다.
+등록/수정 폼에 선택 항목인 링크를 프롬프트 위에 추가했습니다. HTTP/HTTPS URL을 허용하며 수정 시 기존 값을 복원합니다. 3개 시안에도 반영했습니다. 기존 프로젝트용 변경 SQL은 `supabase/add_prompt_link.sql`입니다. 프로젝트 재개 후 이 변경 SQL을 원격 DB에 적용했습니다. `schema.sql`은 링크를 포함한 새 프로젝트 전체 스키마입니다.
 
 ## COLLECT 디자인과 이미지 클릭
 
 3번 COLLECT 디자인을 실제 사이트의 기본 디자인으로 적용했습니다. 카드 이미지에 HTTP(S) 링크가 있으면 `target="_blank"` / `rel="noopener noreferrer"`로 새 탭을 엽니다. 링크가 없으면 원본 이미지를 비율에 맞춰 크게 표시하는 모달을 엽니다. 닫기 버튼, Esc, 바깥 배경 클릭으로 닫으며 키보드 포커스를 복원합니다. 비로그인 사용자도 사용 가능합니다. 실제 사이트와 기존 디자인 시안이 `image-viewer.js`를 공유하며 Pages 배포에도 포함됩니다. 브라우저에서 두 클릭 분기를 확인했습니다.
+
+## Google 로그인 개선
+
+Google Cloud 승인 리디렉션 URI는 사이트 주소가 아닌 `https://pakdeqbcxtmrmwltnbnw.supabase.co/auth/v1/callback`입니다. Google → Supabase → PromptCollect 복귀 후 로그인 상태 전환을 확인했습니다. 프런트엔드는 PKCE와 앱 전용 인증 저장 키를 사용합니다. Google 로고가 있는 둥근 로그인 버튼, 연결 중 표시, 로그인 후 계정 이니셜, 로그인 실패 안내를 추가했습니다.

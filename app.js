@@ -2,7 +2,7 @@ import { bindPicture } from './image-viewer.js';
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.119.0';
 import { config } from './config.js';
 import { GalleryPager, cursorFilter, validPrompt } from './gallery.js';
-const db=createClient(config.url,config.publishableKey);
+const db=createClient(config.url,config.publishableKey,{auth:{flowType:'pkce',storageKey:'prompt-collect-auth'}});
 const $=s=>document.querySelector(s);
 let user=null,filter='전체',mine=false,query='',ascending=false,editing=null,file=null,previewUrl=null,saving=false,visible=0;
 const allowed=new Set(['image/jpeg','image/png','image/webp','image/gif','image/avif']);
@@ -49,8 +49,29 @@ async function copyPrompt(item,button){if(needLogin())return;const owner=user.id
  const event={id:crypto.randomUUID(),promptId:item.id,userId:owner};pending.push(event);persistPending();showPending();
  try{if(user?.id!==owner)throw new Error('로그인 사용자가 변경되었습니다.');await saveCopy(event);notify('프롬프트를 복사하고 이력을 저장했습니다.')}catch(error){console.error(error);notify('복사 완료 · 이력 저장에 실패했습니다. 하단에서 재시도해주세요.');showPending()}
  }catch(error){notify('복사하지 못했습니다. 로그인 및 클립보드 권한을 확인해주세요.');console.error(error)}finally{button.disabled=false}}
-$('#login').onclick=async()=>{if(user){const {error}=await db.auth.signOut();if(error)notify(errorText(error));return}const {error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:new URL('./',location.href).href}});if(error)notify(errorText(error))};
-async function applyUser(next){user=next?.app_metadata?.provider==='google'?next:null;if(!user){mine=false;$('#modal').close();$('#logs').close();}$('#login').textContent=user?'로그아웃':'G Google 로그인';$('#login').title=user?.email||'Google로 로그인';$('#mine').textContent=mine?'전체 둘러보기':'내 컬렉션';await reload();showPending();retryPending()}
+const googleMark=$('#login .google-mark').outerHTML;
+function renderLoginButton(busy=false){
+ const button=$('#login');button.replaceChildren();
+ if(user){const initial=document.createElement('span');initial.className='account-initial';initial.textContent=(user.email||'G')[0].toUpperCase();initial.setAttribute('aria-hidden','true');button.append(initial)}
+ else button.insertAdjacentHTML('beforeend',googleMark);
+ const label=document.createElement('span');label.className='login-label';label.textContent=busy?(user?'로그아웃 중…':'Google로 연결 중…'):(user?'로그아웃':'Google로 로그인');button.append(label);
+ button.disabled=busy;button.classList.toggle('is-loading',busy);button.classList.toggle('is-signed-in',!!user);button.setAttribute('aria-busy',String(busy));button.title=user?.email||'Google 계정으로 로그인';
+}
+function authError(message){$('#auth-notice').textContent=message;$('#auth-notice').hidden=false;notify(message)}
+$('#login').onclick=async()=>{
+ renderLoginButton(true);$('#auth-notice').hidden=true;
+ try{
+  if(user){const {error}=await db.auth.signOut();if(error)throw error;return}
+  const {error}=await db.auth.signInWithOAuth({provider:'google',options:{redirectTo:new URL('./',location.href).href}});if(error)throw error;
+ }catch(error){authError('로그인 연결에 실패했습니다. '+errorText(error))}
+ finally{renderLoginButton(false)}
+};
+const callbackParams=new URLSearchParams(location.hash.slice(1));
+const callbackQuery=new URLSearchParams(location.search);
+const callbackError=callbackParams.get('error_description')||callbackQuery.get('error_description');
+if(callbackError){authError('Google 로그인을 완료하지 못했습니다. '+callbackError);window.history.replaceState(null,'',location.pathname)}
+db.auth.getSession().then(({error})=>{if(error)authError('로그인 세션을 확인하지 못했습니다. 다시 로그인해주세요.');});
+async function applyUser(next){user=next?.app_metadata?.provider==='google'?next:null;if(!user){mine=false;$('#modal').close();$('#logs').close();}renderLoginButton();$('#mine').textContent=mine?'전체 둘러보기':'내 컬렉션';await reload();showPending();retryPending()}
 db.auth.onAuthStateChange((_event,session)=>{setTimeout(()=>applyUser(session?.user),0)});
 $('#mine').onclick=()=>{if(needLogin())return;mine=!mine;$('#mine').textContent=mine?'전체 둘러보기':'내 컬렉션';reload()};document.querySelectorAll('[data-filter]').forEach(button=>button.onclick=()=>{filter=button.dataset.filter;document.querySelectorAll('[data-filter]').forEach(b=>b.classList.toggle('active',b===button));reload()});let debounce;$('#search').oninput=()=>{clearTimeout(debounce);debounce=setTimeout(()=>{query=$('#search').value.trim();reload()},300)};$('#sort').innerHTML='<option value="new">최신순</option><option value="old">오래된순</option>';$('#sort').onchange=()=>{ascending=$('#sort').value==='old';reload()};
 function resetFile(){file=null;if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=null;$('#preview').hidden=true;$('#filelabel').hidden=false}
