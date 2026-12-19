@@ -16,7 +16,11 @@ const pager=new GalleryPager(async(cursor,take)=>{
  if(mine)req=req.eq('user_id',user?.id||'00000000-0000-0000-0000-000000000000');
  if(query)req=req.ilike('title','%'+query.replace(/[\\%_]/g,'\\$&')+'%');
  if(cursor)req=req.or(cursorFilter(cursor,ascending));
- const {data,error}=await req;if(error)throw error;return data;
+ const {data,error}=await req;
+ if(error)throw error;
+ if(!data.length)return data;
+ const counts=await getEngagement(data.map(item=>item.id));
+ return data.map(item=>({...item,...counts.get(item.id)}));
 },rows=>{for(const row of rows)appendCard(row);visible+=rows.length;},(state,error)=>{
  $('#cards').setAttribute('aria-busy',String(state==='loading'));
  $('#load-status').textContent=state==='loading'?'영감을 불러오는 중…':state==='error'?'목록을 불러오지 못했습니다. 다시 시도해주세요.':state==='done'?(visible?'모든 프롬프트를 확인했습니다.':'아직 프롬프트가 없습니다.'):`${visible}개의 프롬프트`;
@@ -24,12 +28,56 @@ const pager=new GalleryPager(async(cursor,take)=>{
  if(error)console.error(error);
  if(state==='ready')requestAnimationFrame(()=>{if($('#sentinel').getBoundingClientRect().top<innerHeight+300)pager.load()});
 },config.pageSize);
+async function getEngagement(ids){
+ const {data,error}=await db.rpc('get_prompt_engagement',{p_ids:ids});
+ if(error)throw error;
+ return new Map(data.map(row=>[row.prompt_id,row]));
+}
+function renderEngagement(card,item){
+ const copies=Number(item.copy_count||0),likes=Number(item.like_count||0);
+ card.querySelector('.copy-count').textContent=`복사 ${copies.toLocaleString('ko-KR')}회`;
+ const like=card.querySelector('.like');
+ const liked=!!user&&!!item.liked;
+ like.querySelector('.like-value').textContent=likes.toLocaleString('ko-KR');
+ like.setAttribute('aria-pressed',String(liked));
+ like.setAttribute('aria-label',`좋아요 ${likes.toLocaleString('ko-KR')}개 · ${liked?'취소하기':'누르기'}`);
+ like.title=liked?'좋아요 취소':'좋아요';
+}
+async function refreshEngagement(promptId){
+ const accountId=user?.id;
+ const counts=await getEngagement([promptId]);
+ if(accountId!==user?.id)return;
+ const updated=counts.get(promptId);
+ if(!updated)return;
+ for(const card of $('#cards').children){
+  if(card.dataset.promptId!==promptId)continue;
+  Object.assign(card.promptItem,updated);
+  renderEngagement(card,card.promptItem);
+ }
+}
+async function toggleLike(item,card){
+ if(needLogin())return;
+ const button=card.querySelector('.like');
+ if(button.disabled)return;
+ button.disabled=true;
+ const owner=user.id,desired=!item.liked;
+ try{
+  const {error}=desired
+   ? await db.from('prompt_likes').insert({prompt_id:item.id})
+   : await db.from('prompt_likes').delete().eq('prompt_id',item.id).eq('user_id',owner);
+  if(error&&!(desired&&error.code==='23505'))throw error;
+  await refreshEngagement(item.id);
+ }catch(error){notify('좋아요 정보를 갱신하지 못했습니다. 다시 시도해주세요.');console.error(error)}
+ finally{button.disabled=false;}
+}
 function reload(){visible=0;$('#cards').replaceChildren();return pager.reset()}
-function appendCard(item){const card=document.createElement('article');card.className='card';card.innerHTML='<div class="picture"><img loading="lazy"><span class="tag"></span></div><div class="cardbody"><h3></h3><div class="meta"><span></span><span></span></div><div class="cardbottom"><button class="copy"></button></div></div>';
+function appendCard(item){const card=document.createElement('article');card.className='card';card.dataset.promptId=item.id;card.promptItem=item;card.innerHTML='<div class="picture"><img loading="lazy"><span class="tag"></span></div><div class="cardbody"><h3></h3><div class="meta"><span></span><span></span></div><div class="engagement"><span class="copy-count"></span><button class="like" type="button" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10v10H3V10h4Zm0 0 5-7c2 0 3 2 2 4l-1 3h6a2 2 0 0 1 2 2l-2 7a2 2 0 0 1-2 1H7"/></svg><span class="like-value"></span></button></div><div class="cardbottom"><button class="copy"></button></div></div>';
  const img=card.querySelector('img');img.src=imageUrl(item.image_path);img.alt=item.title;img.onerror=()=>{img.hidden=true;card.querySelector('.picture').classList.add('missing-image')};
  bindPicture(card.querySelector('.picture'),{image:imageUrl(item.image_path),title:item.title,link:item.link_url});
  card.querySelector('.tag').textContent=item.kind==='동영상'?'▶ VIDEO PROMPT':'IMAGE PROMPT';card.querySelector('h3').textContent=item.title;
  card.querySelector('.meta span').textContent=new Date(item.created_at).toLocaleDateString('ko-KR');card.querySelector('.meta span:last-child').textContent=item.kind;
+ renderEngagement(card,item);
+ card.querySelector('.like').onclick=()=>toggleLike(item,card);
  const copy=card.querySelector('.copy');copy.textContent=user?'▣ 프롬프트 복사':'♙ 로그인 후 복사';copy.onclick=()=>copyPrompt(item,copy);
  if(user?.id===item.user_id){const button=document.createElement('button');button.className='edit';button.textContent='수정';button.onclick=()=>openForm(item);card.querySelector('.cardbottom').append(button)}$('#cards').append(card);
 }
@@ -40,7 +88,9 @@ const pendingKey='frame-copy-events';let pending=[];try{pending=JSON.parse(sessi
 function persistPending(){try{sessionStorage.setItem(pendingKey,JSON.stringify(pending))}catch{notify('이력 재시도 정보는 이 탭을 닫기 전까지 유지됩니다.')}}
 const retryBox=document.createElement('div');retryBox.className='audit-pending';retryBox.hidden=true;retryBox.innerHTML='<span>복사는 완료됐지만 저장 대기 중인 이력이 있습니다.</span><button>이력 저장 재시도</button>';document.body.append(retryBox);
 function showPending(){retryBox.hidden=!user||!pending.some(e=>e.userId===user.id)}
-async function saveCopy(event){const {error}=await db.from('copy_history').insert({id:event.id,prompt_id:event.promptId});if(error&&error.code!=='23505')throw error;pending=pending.filter(e=>e.id!==event.id);persistPending();showPending()}
+async function saveCopy(event){const {error}=await db.from('copy_history').insert({id:event.id,prompt_id:event.promptId});if(error&&error.code!=='23505')throw error;pending=pending.filter(e=>e.id!==event.id);persistPending();showPending();
+ try{await refreshEngagement(event.promptId)}catch(error){console.error('카운트 갱신 실패',error);notify('복사 이력을 저장했습니다. 새로고침하면 카운트가 갱신됩니다.')}
+}
 let retrying=false;async function retryPending(){if(!user||retrying)return;retrying=true;try{for(const event of [...pending].filter(e=>e.userId===user.id))await saveCopy(event);showPending()}catch(error){console.error(error);showPending()}finally{retrying=false}}retryBox.querySelector('button').onclick=retryPending;window.addEventListener('online',retryPending);
 async function copyPrompt(item,button){if(needLogin())return;const owner=user.id;button.disabled=true;try{
  // ClipboardItem keeps the write tied to the click even while the protected body is fetched.
